@@ -44,15 +44,25 @@ def read_log(path: Path) -> pd.DataFrame:
     return pd.read_csv(path, dtype={"date": str, "index": str})
 
 
+def with_rows(log: pd.DataFrame, rows: list[dict]) -> pd.DataFrame:
+    """``log`` plus ``rows``; a row for a date already logged for that index replaces it."""
+    for row in rows:
+        log = log[~((log["date"] == row["date"]) & (log["index"] == row["index"]))]
+        log = pd.concat([log, pd.DataFrame([row])], ignore_index=True)[COLUMNS]
+    return log.sort_values(["index", "date"]).reset_index(drop=True)
+
+
+def append_rows(path: Path, rows: list[dict]) -> pd.DataFrame:
+    log = with_rows(read_log(path), rows)
+    if rows:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        log.to_csv(path, index=False)
+    return log
+
+
 def append_row(path: Path, row: dict) -> pd.DataFrame:
     """Add today's row; a rerun on the same date replaces that date's row for the index."""
-    log = read_log(path)
-    log = log[~((log["date"] == row["date"]) & (log["index"] == row["index"]))]
-    log = pd.concat([log, pd.DataFrame([row])], ignore_index=True)[COLUMNS]
-    log = log.sort_values(["index", "date"]).reset_index(drop=True)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    log.to_csv(path, index=False)
-    return log
+    return append_rows(path, [row])
 
 
 def scorecard(log: pd.DataFrame, index_key: str, prices: pd.Series, min_level: int = 3) -> dict:

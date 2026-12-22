@@ -126,7 +126,7 @@ External dispatch is disabled by default. Copy `.env.example`, set the channel c
 
 ## Daily Early Warning & Entry Signals
 
-`scripts/daily_alert.py` checks the index set by `ALERT_INDEX` (default `sox`, the Philadelphia Semiconductor index; also `ndx` or `spx`; the others appear as reference lines) once per trading day (GitHub Actions: `daily_signals.yml`, 22:00 UTC Mon–Fri) and pushes to Email / Discord / webhook when a signal changes.
+`scripts/daily_alert.py` checks the index set by `ALERT_INDEX` (default `sox`, the Philadelphia Semiconductor index; also `ndx` or `spx`; the others appear as reference lines) once per finished US session (GitHub Actions: `daily_signals.yml`, 22:00 UTC Mon–Fri, with 2-hourly runs that catch up any session a delayed or dropped run missed) and pushes to Email / Discord / webhook when a signal changes.
 
 **Early warning** (market within 10% of its 1-year high) — count of 5 conditions: HY spread +0.40pp in 20 days, small caps lagging 5%+ over 60 days, VIX/VIX3M ≥ 0.95, S&P 500 below its 50-day average, yield curve re-steepened after an inversion. Pushes at ≥ `ALERT_MIN_WARNING_LEVEL` (default 3), held for 5 trading days to avoid flip-flopping.
 
@@ -134,7 +134,7 @@ External dispatch is disabled by default. Copy `.env.example`, set the channel c
 
 **Rule position** — the daily status also reports the Faber 10-month-average state (decided on completed months only) and the exposure of the "trend × warning + capitulation re-entry" rule. In `python scripts/run_overlay_study.py` (→ `reports/overlay_study.html`) that rule matched buy-and-hold's return on the S&P 500 total-return index since 1990 with a -21% vs -55% max drawdown, and improved Sharpe in all 8 foreign markets tested. A notice is sent when the trend flips or the rule exposure changes.
 
-**Reliability & forward test** — the scheduled Friday run also emails a weekly summary (this week's signal changes, current status, data health). If that email does not arrive, the pipeline has stopped. Failed or stale data sources trigger a "資料異常" alert, and a run that lacks essential data fails loudly. Every run appends that day's signals to `data/signal_log.csv` (committed back by the workflow); the weekly summary grades those logged signals against later prices, which is the only out-of-sample check that hindsight cannot touch.
+**Reliability & forward test** — the check of each week's last session also emails a weekly summary (this week's signal changes, current status, data health). If that email does not arrive, the pipeline has stopped. Failed or stale data sources trigger a "資料異常" alert, and a run that lacks essential data fails loudly. Every run appends that day's signals to `data/signal_log.csv` (committed back by the workflow); the weekly summary grades those logged signals against later prices, which is the only out-of-sample check that hindsight cannot touch.
 
 Every message includes the signal's historical hit rate since 1990. Rules were fixed before backtesting. Historical results: `python scripts/run_signal_backtest.py` → `reports/signals_report.html`. Model backtest (v1 vs v2): `python scripts/run_backtest.py` → `reports/backtest_report.html`.
 

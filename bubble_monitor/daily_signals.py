@@ -36,6 +36,7 @@ import numpy as np
 import pandas as pd
 
 from .backtest import HY_FROM_BAA_INTERCEPT, HY_FROM_BAA_SLOPE
+from .market_calendar import is_last_session_of_month
 
 TRADING_DAYS_YEAR = 252
 CORRECTION_DD = -0.10
@@ -385,9 +386,8 @@ def position_frame(spx: pd.Series, sig: pd.DataFrame, warning_level: int = 4) ->
 
 
 def is_last_trading_day_of_month(day: pd.Timestamp) -> bool:
-    """True when the next weekday falls in a new month. Exchange holidays on the month's last
-    weekday (rare) make this miss by one day; the flip then shows on the first day of the new month."""
-    return (day + pd.offsets.BDay(1)).month != day.month
+    """True when the next US trading day (weekends and exchange holidays skipped) is in a new month."""
+    return is_last_session_of_month(day.date())
 
 
 def exit_stats(price: pd.Series) -> dict:

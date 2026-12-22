@@ -2,10 +2,11 @@ name: Daily Early Warning & Entry Signals
 
 on:
   schedule:
-    # 22:00 UTC Mon-Fri = after the US close (17:00/18:00 New York). The Friday run also sends the weekly summary.
+    # 22:00 UTC Mon-Fri = after the US close (17:00/18:00 New York). The week's last session also sends the summary.
     - cron: '0 22 * * 1-5'
-    # Every 2 hours: only does work while data/pending_retry.json exists (a run had to use old data because a
-    # provider was down). Once the data is back it sends one corrected report and clears the marker.
+    # Every 2 hours: only does work while a finished session is not logged yet (the run above was delayed or
+    # dropped by GitHub, or prices were late) or data/pending_retry.json exists (a run had to use old data because
+    # a provider was down; once the data is back it sends one corrected report and clears the marker).
     - cron: '30 */2 * * *'
   workflow_dispatch:
     inputs:
@@ -33,14 +34,19 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
+      # Check out the branch tip, not the commit at trigger time: a queued run must see what the previous one logged.
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
 
-      # Retry runs stop here unless a previous run left a retry marker.
-      - name: Anything to retry?
+      # The 2-hourly runs stop here unless something is outstanding.
+      - name: Anything to do?
         id: gate
+        env:
+          ALERT_INDEX: ${{ vars.ALERT_INDEX }}
         run: |
-          if [ "$RETRY_RUN" = "true" ] && [ ! -f data/pending_retry.json ]; then
-            echo "run=false" >> "$GITHUB_OUTPUT"; echo "No pending retry."
+          if [ "$RETRY_RUN" = "true" ] && [ "$(python3 scripts/check_due.py)" = "false" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"; echo "Nothing outstanding."
           else
             echo "run=true" >> "$GITHUB_OUTPUT"
           fi

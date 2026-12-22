@@ -15,9 +15,9 @@ import io
 import os
 import re
 import sys
-import time
 import urllib.request
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pandas as pd
@@ -63,13 +63,18 @@ def main() -> None:
     done = pd.read_csv(OUT, parse_dates=["date"]) if OUT.exists() else pd.DataFrame()
     have = set(done["quarter"]) if len(done) else set()
     todo = [(u if u.startswith("http") else f"https://www.sec.gov{u}", q) for u, q in links if q not in have]
-    for url, quarter in todo[: int(sys.argv[1]) if len(sys.argv) > 1 else None]:
-        rows = daily_totals(get(url, contact)).reset_index().assign(quarter=quarter)
-        done = pd.concat([done, rows], ignore_index=True).sort_values("date")
+    todo = todo[: int(sys.argv[1]) if len(sys.argv) > 1 else None]
+    for i in range(0, len(todo), 3):  # three at a time: well under the SEC's limit of 10 requests a second
+        batch = todo[i: i + 3]
+        with ThreadPoolExecutor(3) as pool:
+            blobs = list(pool.map(lambda job: get(job[0], contact), batch))
+        for (_, quarter), blob in zip(batch, blobs):
+            rows = daily_totals(blob).reset_index().assign(quarter=quarter)
+            done = pd.concat([done, rows], ignore_index=True)
+            print(quarter, len(rows), "天", flush=True)
+        done = done.sort_values("date")
         OUT.parent.mkdir(parents=True, exist_ok=True)
         done.to_csv(OUT, index=False)
-        print(quarter, len(rows), "天", flush=True)
-        time.sleep(0.5)  # well under the SEC's limit of 10 requests a second
 
 
 if __name__ == "__main__":

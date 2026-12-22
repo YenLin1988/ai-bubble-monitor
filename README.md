@@ -136,6 +136,8 @@ External dispatch is disabled by default. Copy `.env.example`, set the channel c
 
 **Tonight by sector** — `python scripts/tonight_forecast.py` (before 09:30 New York) forecasts yesterday's close → tonight's close for 15 sector ETFs from Asian closes, overnight futures, currencies, commodities and crypto; `--grade` scores past forecasts in `data/tonight_log.csv`. `scripts/run_tonight_study.py` holds the evidence: direction is right about 55–67% of the time by sector, nearly all of it the opening gap; no tested factor predicts the move after the open.
 
+**Tested and left out: insider trades** — `scripts/fetch_insider_data.py` + `scripts/run_insider_study.py` (SEC Form 4, 2006–2026). Heavy insider buying during a correction was followed by better 6-month returns in both halves, but not distinguishably from chance (p = 0.33 S&P 500, 0.41 SOX; only 7–8 episodes); scarce buying near highs did not warn of declines.
+
 **Reliability & forward test** — the check of each week's last session also emails a weekly summary (this week's signal changes, current status, data health). If that email does not arrive, the pipeline has stopped. Failed or stale data sources trigger a "資料異常" alert, and a run that lacks essential data fails loudly. Every run appends that day's signals to `data/signal_log.csv` (committed back by the workflow); the weekly summary grades those logged signals against later prices, which is the only out-of-sample check that hindsight cannot touch.
 
 Every message includes the signal's historical hit rate since 1990. Rules were fixed before backtesting. Historical results: `python scripts/run_signal_backtest.py` → `reports/signals_report.html`. Model backtest (v1 vs v2): `python scripts/run_backtest.py` → `reports/backtest_report.html`.

@@ -32,6 +32,13 @@ class ForecastTests(unittest.TestCase):
         sessions = pd.DatetimeIndex(["2026-12-17", "2026-12-18", "2026-12-21"])
         self.assertAlmostEqual(study.futures_overnight(h, sessions).loc["2026-12-21", "fut_ES=F"], 0.02)
 
+    def test_missing_daily_close_comes_from_the_last_hourly_bar(self):
+        days = pd.DatetimeIndex(["2026-12-21", "2026-12-22"])
+        df = pd.DataFrame({("Open", "SPY"): [99.0, np.nan], ("Close", "SPY"): [100.0, np.nan]}, index=days)
+        hours = pd.DatetimeIndex(["2026-12-21 15:30", "2026-12-22 15:30", "2026-12-23 10:30"], tz="America/New_York")
+        out = study.fill_missing_closes(df, pd.DataFrame({"SPY": [77.0, 101.0, 55.0]}, index=hours))
+        self.assertEqual(out[("Close", "SPY")].tolist(), [100.0, 101.0])  # posted closes and open sessions untouched
+
     def test_grading_scores_model_and_agent_separately(self):
         idx = pd.DatetimeIndex(["2026-12-18", "2026-12-21"])
         cl = pd.DataFrame(100.0, index=idx, columns=list(study.SECTORS))

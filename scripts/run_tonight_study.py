@@ -46,6 +46,22 @@ OVERNIGHT = {"ES=F": "標普期貨", "NQ=F": "那指期貨", "RTY=F": "小型股
 RIDGE = 50.0
 
 
+def fill_missing_closes(df: pd.DataFrame, bars: pd.DataFrame) -> pd.DataFrame:
+    """Yahoo can take many hours to post the latest daily ETF close: use the session's 15:30 hourly bar meanwhile.
+
+    ``bars`` are hourly closes in New York time. A session without that bar (still open, or an early close)
+    stays missing.
+    """
+    late = bars[(bars.index.hour == 15) & (bars.index.minute == 30)]
+    late.index = late.index.tz_localize(None).normalize()
+    df = df.reindex(df.index.union(late.index))
+    for t in late:
+        recent = late[t].dropna()
+        recent = recent[recent.index > df[("Close", t)].last_valid_index()]
+        df.loc[recent.index, ("Close", t)] = recent
+    return df
+
+
 def daily(fresh: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Daily opens and closes: cached full history for the study, or a ``fresh`` recent download."""
     import yfinance as yf
@@ -57,6 +73,10 @@ def daily(fresh: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
         if not fresh:
             CACHE.mkdir(parents=True, exist_ok=True)
             df.to_pickle(path)
+        else:
+            bars = yf.download(list(SECTORS), period="5d", interval="1h", auto_adjust=True, progress=False,
+                               timeout=20)["Close"]
+            df = fill_missing_closes(df, bars.tz_convert("America/New_York"))
     else:
         df = pd.read_pickle(path)
     return df["Open"], df["Close"]

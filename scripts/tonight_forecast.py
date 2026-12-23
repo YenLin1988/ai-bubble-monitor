@@ -35,6 +35,8 @@ MIN_EDGE = 0.02  # same margin over the base rate, in both halves, as the study'
 def forecast(cl: pd.DataFrame, h: pd.DataFrame, last: pd.Timestamp, tonight: pd.Timestamp) -> tuple[pd.DataFrame, pd.Series]:
     """One row per sector for ``tonight``, plus the overnight moves so far."""
     days = cl["SPY"].dropna().index
+    if last not in days:
+        raise ValueError(f"{last:%Y-%m-%d} 的收盤價還沒公布，無法預測")
     us = days[days <= last].append(pd.DatetimeIndex([tonight]))
     full = cl[list(study.SECTORS)].reindex(us[:-1]).pct_change(fill_method=None)
     overnight = study.futures_overnight(h, us)

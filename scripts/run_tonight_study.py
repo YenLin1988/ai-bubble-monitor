@@ -49,6 +49,26 @@ OVERNIGHT = {"ES=F": "標普期貨", "NQ=F": "那指期貨", "RTY=F": "小型股
 RIDGE = 50.0
 
 
+def download(tickers: list[str], **kwargs) -> pd.DataFrame:
+    """yf.download, asking again one by one for tickers that came back empty.
+
+    On a fresh machine yfinance's threads can collide on its cache ("database is locked") and lose a ticker.
+    """
+    import yfinance as yf
+
+    kwargs = {"auto_adjust": True, "progress": False, "timeout": 20, **kwargs}
+    df = yf.download(tickers, **kwargs)
+    for t in tickers:
+        for _ in range(2):
+            if ("Close", t) in df and df[("Close", t)].notna().any():
+                break
+            print(f"重新下載 {t}")
+            again = yf.download([t], **{**kwargs, "threads": False})
+            if not again.empty:
+                df = pd.concat([df.drop(columns=t, level=1, errors="ignore"), again], axis=1, sort=True)
+    return df
+
+
 def fill_missing_closes(df: pd.DataFrame, bars: pd.DataFrame, last: pd.Timestamp) -> pd.DataFrame:
     """Yahoo can take many hours to post the latest daily ETF close: use the session's last hourly bar meanwhile.
 
@@ -67,18 +87,15 @@ def fill_missing_closes(df: pd.DataFrame, bars: pd.DataFrame, last: pd.Timestamp
 
 def daily(fresh: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Daily opens and closes: cached full history for the study, or a ``fresh`` recent download."""
-    import yfinance as yf
-
     path = CACHE / "tonight_daily2.pkl"
     if fresh or not path.exists():
-        df = yf.download([*SECTORS, *ASIA, *MACRO, "^VIX", "^VIX3M"], start="2023-06-01" if fresh else "2005-01-01",
-                         auto_adjust=True, progress=False, timeout=20)[["Open", "Close"]]
+        df = download([*SECTORS, *ASIA, *MACRO, "^VIX", "^VIX3M"],
+                      start="2023-06-01" if fresh else "2005-01-01")[["Open", "Close"]]
         if not fresh:
             CACHE.mkdir(parents=True, exist_ok=True)
             df.to_pickle(path)
         else:
-            bars = yf.download(list(SECTORS), period="5d", interval="1h", auto_adjust=True, progress=False,
-                               timeout=20)["Close"]
+            bars = download(list(SECTORS), period="5d", interval="1h")["Close"]
             df = fill_missing_closes(df, bars.tz_convert("America/New_York"),
                                      pd.Timestamp(last_closed_session(dt.datetime.now(dt.timezone.utc))))
     else:
@@ -88,12 +105,9 @@ def daily(fresh: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
 
 def hourly(fresh: bool = False) -> pd.DataFrame:
     """Hourly closes of the overnight instruments, labelled by bar start in New York time."""
-    import yfinance as yf
-
     path = CACHE / "tonight_hourly2.pkl"
     if fresh or not path.exists():
-        h = yf.download(list(OVERNIGHT), period="730d", interval="1h", auto_adjust=True, progress=False,
-                        timeout=20)["Close"]
+        h = download(list(OVERNIGHT), period="730d", interval="1h")["Close"]
         if not fresh:
             h.to_pickle(path)
     else:

@@ -41,6 +41,20 @@ class ForecastTests(unittest.TestCase):
         out = study.fill_missing_closes(df, pd.DataFrame({"SPY": [77.0, 101.0, 55.0]}, index=hours), days[-1])
         self.assertEqual(out[("Close", "SPY")].tolist(), [100.0, 101.0])  # posted closes and open sessions untouched
 
+    def test_a_ticker_lost_in_the_download_is_fetched_again(self):
+        days = pd.DatetimeIndex(["2026-12-21", "2026-12-22"])
+        calls = []
+
+        def fake(tickers, **kwargs):
+            calls.append(tickers)
+            lost = len(tickers) > 1
+            return pd.DataFrame({("Close", t): [np.nan if lost and t == "NG=F" else 1.0] * 2 for t in tickers}, index=days)
+
+        with mock.patch("yfinance.download", fake), mock.patch("builtins.print"):
+            out = study.download(["ES=F", "NG=F"])
+        self.assertEqual(calls, [["ES=F", "NG=F"], ["NG=F"]])
+        self.assertTrue(out["Close"][["ES=F", "NG=F"]].notna().all().all())
+
     def test_early_close_uses_the_last_bar_before_it(self):
         hours = pd.date_range("2026-12-24", "2026-12-24 12:00", freq="h", tz="America/New_York")
         h = pd.DataFrame(100.0, index=hours, columns=list(study.OVERNIGHT))

@@ -14,7 +14,11 @@ Each sector is printed with its own walk-forward hit rate, so weak ones are visi
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as dt
+import io
+import logging
+import os
 import sys
 from pathlib import Path
 
@@ -155,6 +159,43 @@ def forecast_text(table: pd.DataFrame, moves: pd.Series, tonight: dt.date, now: 
     return "\n".join(lines)
 
 
+def rsi(price: pd.Series, n: int = 14) -> pd.Series:
+    """Wilder's relative strength index."""
+    move = price.diff()
+    up, down = (x.clip(lower=0).ewm(alpha=1 / n, adjust=False, min_periods=n).mean() for x in (move, -move))
+    return 100 - 100 / (1 + up / down)
+
+
+def rsi_text(watchlist: str, last: pd.Timestamp) -> str:
+    """RSI(14) of the main indexes and the ``watchlist`` ("AAA,BBB") at the last close.
+
+    The watchlist is private while GitHub's run log is public: nothing here may print a ticker.
+    """
+    names = {"^SOX": "費城半導體", "^NDX": "那斯達克 100", "SPY": "S&P 500"}
+    tickers = [*names, *(t.strip().upper() for t in watchlist.split(",") if t.strip())]
+    logging.disable(logging.CRITICAL)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            df = study.download(tickers, period="2y")[["Close"]]
+            bars = study.download(tickers, period="5d", interval="1h")["Close"].tz_convert("America/New_York")
+            close = study.fill_missing_closes(df, bars, last)["Close"].loc[:last]
+    except Exception as exc:  # the forecast must still go out
+        return f"RSI 今天無法取得（{type(exc).__name__}）。"
+    finally:
+        logging.disable(logging.NOTSET)
+    lines = ["RSI(14)（低於 30 為超賣，高於 70 為超買）"]
+    for t in tickers:
+        r = rsi(close[t].dropna()) if t in close else pd.Series(dtype=float)
+        if r.notna().sum() < 6:
+            lines.append(f"{names.get(t, t)}：沒有資料")
+            continue
+        now, state = r.iloc[-1], "超賣" if r.iloc[-1] < 30 else "超買" if r.iloc[-1] > 70 else "中性"
+        old = "" if r.index[-1] == last else f"，資料只到 {r.index[-1]:%m/%d}"
+        lines.append(f"{names.get(t, t)}：{now:.0f}（{state}），5 個交易日前 {r.iloc[-6]:.0f}{old}")
+    lines.append("回測（2005 年起）：指數超賣後 5 個交易日平均反彈約 2%；超買沒有賣出的參考價值；個股都不穩定。")
+    return "\n".join(lines)
+
+
 def send(key: str, title: str, text: str) -> None:
     """E-mail ``text``; stops the run before anything is logged if every channel fails, so a later run retries."""
     results = dispatch_alerts([Alert(key, "info", title, text)])
@@ -203,9 +244,11 @@ def main() -> None:
     table, moves = forecast(cl, study.hourly(fresh=True), pd.Timestamp(last), pd.Timestamp(tonight))
     text = forecast_text(table, moves, tonight, now)
     print(text)
-    if not args.send:  # only the GitHub run is logged: a local one must not make it think tonight is done
+    extra = rsi_text(os.environ.get("WATCHLIST", ""), pd.Timestamp(last))
+    if not args.send:  # on the user's own computer: show everything, log nothing, or GitHub would think tonight is done
+        print("\n" + extra)
         return
-    send(f"tonight-{tonight}", f"{tonight} 美股分類股開盤前預測", text)
+    send(f"tonight-{tonight}", f"{tonight} 美股分類股開盤前預測", text + "\n\n" + extra)
     out = table.reset_index()
     out["session"], out["actual"], out["made_at"] = tonight.isoformat(), np.nan, stamp(now)
     out["forecast"] = out["forecast"].round(5)

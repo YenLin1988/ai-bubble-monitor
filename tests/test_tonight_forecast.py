@@ -1,4 +1,6 @@
+import contextlib
 import datetime as dt
+import io
 import sys
 import tempfile
 import unittest
@@ -54,6 +56,25 @@ class ForecastTests(unittest.TestCase):
             out = study.download(["ES=F", "NG=F"])
         self.assertEqual(calls, [["ES=F", "NG=F"], ["NG=F"]])
         self.assertTrue(out["Close"][["ES=F", "NG=F"]].notna().all().all())
+
+    def test_rsi_reads_the_watchlist_without_printing_it(self):
+        days = pd.bdate_range("2026-11-02", "2026-12-22")
+        up = pd.Series(np.arange(len(days)) + 100.0, index=days)
+
+        def fake(tickers, **kwargs):
+            print(tickers)
+            if "interval" in kwargs:
+                return pd.DataFrame({("Close", t): [1.0] for t in tickers}, index=pd.DatetimeIndex(["2026-12-22 15:30"], tz="UTC"))
+            return pd.DataFrame({("Close", t): up if t != "AAA" else -up + 300 for t in tickers})
+
+        out = io.StringIO()
+        with mock.patch.object(study, "download", fake), contextlib.redirect_stdout(out):
+            text = tf.rsi_text("aaa, BBB", pd.Timestamp("2026-12-22"))
+        self.assertIn("AAA：0（超賣）", text)
+        self.assertIn("BBB：100（超買）", text)
+        self.assertEqual(out.getvalue(), "")
+        with mock.patch.object(study, "download", side_effect=OSError("AAA")):
+            self.assertNotIn("AAA", tf.rsi_text("AAA", pd.Timestamp("2026-12-22")))
 
     def test_early_close_uses_the_last_bar_before_it(self):
         hours = pd.date_range("2026-12-24", "2026-12-24 12:00", freq="h", tz="America/New_York")

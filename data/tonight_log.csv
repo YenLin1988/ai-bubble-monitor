@@ -1,4 +1,4 @@
-session,ticker,forecast,strong,reliable,agent,made_at
+session,ticker,forecast,strong,reliable,actual,made_at
 2026-12-22,SPY,-0.00327,False,True,,2026-12-22 06:47 UTC
 2026-12-22,QQQ,-0.00628,False,False,,2026-12-22 06:47 UTC
 2026-12-22,SMH,-0.0159,False,True,,2026-12-22 06:47 UTC

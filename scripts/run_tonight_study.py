@@ -24,6 +24,7 @@ Usage: python scripts/run_tonight_study.py [long|short]
 
 from __future__ import annotations
 
+import datetime as dt
 import sys
 from pathlib import Path
 
@@ -32,6 +33,8 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+
+from bubble_monitor.market_calendar import last_closed_session  # noqa: E402
 
 CACHE = ROOT / "data" / "backtest_cache"
 SECTORS = {"SPY": "S&P 500", "QQQ": "那斯達克 100", "SMH": "半導體", "XLK": "科技", "XLC": "通訊", "XLY": "非必需消費",
@@ -46,14 +49,14 @@ OVERNIGHT = {"ES=F": "標普期貨", "NQ=F": "那指期貨", "RTY=F": "小型股
 RIDGE = 50.0
 
 
-def fill_missing_closes(df: pd.DataFrame, bars: pd.DataFrame) -> pd.DataFrame:
-    """Yahoo can take many hours to post the latest daily ETF close: use the session's 15:30 hourly bar meanwhile.
+def fill_missing_closes(df: pd.DataFrame, bars: pd.DataFrame, last: pd.Timestamp) -> pd.DataFrame:
+    """Yahoo can take many hours to post the latest daily ETF close: use the session's last hourly bar meanwhile.
 
-    ``bars`` are hourly closes in New York time. A session without that bar (still open, or an early close)
-    stays missing.
+    ``bars`` are regular-hours closes in New York time; sessions after ``last`` (still open) are left alone.
     """
-    late = bars[(bars.index.hour == 15) & (bars.index.minute == 30)]
-    late.index = late.index.tz_localize(None).normalize()
+    late = bars.groupby(bars.index.date).last()
+    late.index = pd.to_datetime(late.index)
+    late = late.loc[:last]
     df = df.reindex(df.index.union(late.index))
     for t in late:
         recent = late[t].dropna()
@@ -76,7 +79,8 @@ def daily(fresh: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
         else:
             bars = yf.download(list(SECTORS), period="5d", interval="1h", auto_adjust=True, progress=False,
                                timeout=20)["Close"]
-            df = fill_missing_closes(df, bars.tz_convert("America/New_York"))
+            df = fill_missing_closes(df, bars.tz_convert("America/New_York"),
+                                     pd.Timestamp(last_closed_session(dt.datetime.now(dt.timezone.utc))))
     else:
         df = pd.read_pickle(path)
     return df["Open"], df["Close"]
@@ -98,16 +102,22 @@ def hourly(fresh: bool = False) -> pd.DataFrame:
     return h
 
 
-def at_hour(h: pd.DataFrame, hour: int) -> pd.DataFrame:
-    x = h[h.index.hour == hour]
+def last_by(h: pd.DataFrame, first_hour: int, last_hour: int) -> pd.DataFrame:
+    """Per day, each instrument's last bar starting between the two hours."""
+    x = h[(h.index.hour >= first_hour) & (h.index.hour <= last_hour)]
     x = x.groupby(x.index.date).last()
     x.index = pd.to_datetime(x.index)
     return x
 
 
+def at_close(h: pd.DataFrame) -> pd.DataFrame:
+    """Prices at the 16:00 close (the 15:00 bar), or the last ones before it when futures stopped early."""
+    return last_by(h, 11, 15)
+
+
 def futures_overnight(h: pd.DataFrame, sessions: pd.DatetimeIndex) -> pd.DataFrame:
     """Return of each instrument from the 16:00 New York close to 09:00 the next session."""
-    pre, close = at_hour(h, 8), at_hour(h, 15)  # the 08:00 bar ends at 09:00, the 15:00 bar at 16:00
+    pre, close = last_by(h, 8, 8), at_close(h)  # the 08:00 bar ends at 09:00
     sessions = sessions[sessions >= close.index[0]]
     out = (pre.reindex(sessions) / close.reindex(sessions).shift(1) - 1).iloc[1:]
     # Yahoo's hourly crypto starts later than the futures: neutral until then rather than losing those days.

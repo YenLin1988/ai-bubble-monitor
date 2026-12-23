@@ -1,0 +1,78 @@
+name: Tonight Forecast & Grading
+
+on:
+  schedule:
+    # Forecast: GitHub often starts scheduled runs hours late or drops them, so start early, several times, and wait
+    # until 08:45 New York inside the job. The first run to finish does the work; later ones find it done.
+    - cron: '7 9 * * 1-5'
+    - cron: '37 10 * * 1-5'
+    - cron: '7 12 * * 1-5'
+    # Grading: any time after the close; each finished session is graded and e-mailed once.
+    - cron: '17 22 * * 1-5'
+    - cron: '47 1 * * 2-6'
+    - cron: '17 5 * * 2-6'
+  workflow_dispatch:
+    inputs:
+      job:
+        description: 'What to run now'
+        type: choice
+        options: [grade, forecast]
+        default: grade
+
+permissions:
+  contents: write
+
+env:
+  GRADE: ${{ inputs.job == 'grade' || contains(fromJSON('["17 22 * * 1-5", "47 1 * * 2-6", "17 5 * * 2-6"]'), github.event.schedule) }}
+
+concurrency:
+  # One group per job: a second forecast run waits for the first, then finds it done, so nothing is sent twice.
+  group: tonight-${{ (inputs.job == 'grade' || contains(fromJSON('["17 22 * * 1-5", "47 1 * * 2-6", "17 5 * * 2-6"]'), github.event.schedule)) && 'grade' || 'forecast' }}
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Wait until 08:45 New York
+        if: env.GRADE == 'false' && github.event_name == 'schedule'
+        run: |
+          seconds=$(( $(TZ=America/New_York date -d '08:45' +%s) - $(date +%s) ))
+          echo "waiting ${seconds}s"
+          if [ "$seconds" -gt 0 ]; then sleep "$seconds"; fi
+
+      # After the wait, and at the branch tip, so this run sees what the others logged.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - run: pip install -r requirements.txt
+
+      - name: Forecast or grade
+        env:
+          ALERTS_ENABLED: ${{ secrets.ALERTS_ENABLED }}
+          ALERT_EMAIL_SMTP_HOST: ${{ secrets.ALERT_EMAIL_SMTP_HOST }}
+          ALERT_EMAIL_SMTP_PORT: ${{ secrets.ALERT_EMAIL_SMTP_PORT }}
+          ALERT_EMAIL_USER: ${{ secrets.ALERT_EMAIL_USER }}
+          ALERT_EMAIL_PASSWORD: ${{ secrets.ALERT_EMAIL_PASSWORD }}
+          ALERT_EMAIL_FROM: ${{ secrets.ALERT_EMAIL_FROM }}
+          ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
+        run: python -W ignore scripts/tonight_forecast.py --send ${{ env.GRADE == 'true' && '--grade' || '' }}
+
+      - name: Save the log
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/tonight_log.csv
+          if git diff --cached --quiet; then
+            echo "Nothing to save"
+          else
+            git commit -m "Log tonight ${{ env.GRADE == 'true' && 'grading' || 'forecast' }} $(date -u +%Y-%m-%d)"
+            git pull --rebase
+            git push
+          fi
